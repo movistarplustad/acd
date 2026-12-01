@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 80 470 460" role="img" aria-labelledby="t">
+  <title id="t">ACD</title>
+  <g fill="none" stroke="#1E3A9C" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <!-- A: tres trazos unidos (pata derecha, pata izquierda, travesaño curvo) -->
+    <path d="M208 374 L284 110 L128 346 Q186 266 246 242"/>
+    <!-- C -->
+    <path d="M342.5 170.4 A50 88 14 1 0 318.5 292.2"/>
+    <!-- x -->
+    <path d="M279 202 L315 238 M315 202 L279 238" stroke-width="11"/>
+    <!-- D: asta, trazo superior y cola -->
+    <path d="M359 108 L334 205"/>
+    <path d="M348 151 Q430 140 545 100 C455 140 325 305 170 525"/>
+  </g>
+</svg>

@@ -1,55 +1,17 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg
-   width="64"
-   height="64"
-   viewBox="0 0 64 64"
-   role="img"
-   aria-label="ACD"
-   version="1.1"
-   id="svg3"
-   xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg">
-  <title
-     id="title1">ACD</title>
-  <defs
-     id="defs2">
-    <linearGradient
-       id="acdTile"
-       x1="0"
-       y1="0"
-       x2="64"
-       y2="64"
-       gradientUnits="userSpaceOnUse">
-      <stop
-         offset="0"
-         stop-color="#2563eb"
-         id="stop1" />
-      <stop
-         offset="1"
-         stop-color="#7c3aed"
-         id="stop2" />
-    </linearGradient>
-  </defs>
-  <rect
-     width="64"
-     height="64"
-     rx="15"
-     fill="url(#acdTile)"
-     id="rect2"
-     x="0"
-     y="0"
-     style="fill:url(#acdTile)" />
-  <path
-     d="m 7.7359984,34.299999 6.4889996,-14.7 h 4.095 l 6.51,14.7 h -4.326 l -5.082,-12.663 h 1.638 l -5.082,12.663 z m 3.5489996,-2.856 1.071,-3.066 h 7.182 l 1.071,3.066 z m 21.23998,3.15 q -1.743,0 -3.234,-0.546 -1.47,-0.567 -2.562,-1.596 -1.071,-1.029 -1.68,-2.415 -0.609,-1.407 -0.609,-3.087 0,-1.68 0.609,-3.066 0.609,-1.407 1.68,-2.436 1.092,-1.029 2.562,-1.575 1.491,-0.567 3.234,-0.567 2.037,0 3.633,0.714 1.617,0.714 2.688,2.058 l -2.646,2.394 q -0.714,-0.84 -1.575,-1.281 -0.84,-0.441 -1.89,-0.441 -0.903,0 -1.659,0.294 -0.756,0.294 -1.302,0.861 -0.525,0.546 -0.84,1.323 -0.294,0.777 -0.294,1.722 0,0.945 0.294,1.722 0.315,0.777 0.84,1.344 0.546,0.546 1.302,0.84 0.756,0.294 1.659,0.294 1.05,0 1.89,-0.441 0.861,-0.441 1.575,-1.281 l 2.646,2.394 q -1.071,1.323 -2.688,2.058 -1.596,0.714 -3.633,0.714 z m 7.569018,-0.294 v -14.7 h 6.951 q 2.436,0 4.284,0.903 1.848,0.903 2.877,2.541 1.05,1.638 1.05,3.906 0,2.247 -1.05,3.906 -1.029,1.638 -2.877,2.541 -1.848,0.903 -4.284,0.903 z m 4.158,-3.318 h 2.625 q 1.26,0 2.184,-0.462 0.945,-0.483 1.47,-1.386 0.525,-0.924 0.525,-2.184 0,-1.281 -0.525,-2.184 -0.525,-0.903 -1.47,-1.365 -0.924,-0.483 -2.184,-0.483 h -2.625 z"
-     id="text2"
-     style="font-weight:800;font-size:21px;font-family:Montserrat;letter-spacing:-0.6;text-anchor:middle;fill:#ffffff"
-     aria-label="ACD" />
-  <rect
-     x="8.1999998"
-     y="39.799999"
-     width="28"
-     height="5"
-     rx="2.5"
-     fill="#67e8f9"
-     id="rect3" />
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="acdMarkTitle">
+<title id="acdMarkTitle">ACD</title>
+<defs><linearGradient id="acdTile" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>
+<rect width="64" height="64" rx="15" fill="url(#acdTile)"/>
+<!-- Monograma de acd-logo-v5.svg, centrado en la tesela y con el trazo engrosado para tamaños pequeños -->
+<g transform="translate(32 32) scale(.115) translate(-336.5 -312.5)" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+	<!-- A: pata derecha, pata izquierda y travesaño curvo -->
+	<path d="M208 374 L284 110 L128 346 Q186 266 246 242"/>
+	<!-- C -->
+	<path d="M342.5 170.4 A50 88 14 1 0 318.5 292.2"/>
+	<!-- x -->
+	<path d="M279 202 L315 238 M315 202 L279 238" stroke-width="15"/>
+	<!-- D: asta, trazo superior y cola -->
+	<path d="M359 108 L334 205"/>
+	<path d="M348 151 Q430 140 545 100 C455 140 325 305 170 525"/>
+</g>
 </svg>
