@@ -1,12 +1,15 @@
 <?php
 namespace Acd\Model;
 
+use Acd\Model\Mongodb\RequestReadCache;
+
 class PersistentStructureManagerMongoDBException extends \exception
 { } // TODO Unificar
 class PersistentStructureManagerMongoDB implements iPersistentStructureManager
 {
   private $mongo;
   private $db;
+  private $cacheConnectionIdentity;
   private $enumeratedManager;
   public function initialize()
   {
@@ -16,6 +19,9 @@ class PersistentStructureManagerMongoDB implements iPersistentStructureManager
       //TODO: Ver cóm pasarle el servidor, porque si es '' no funciona.
       $this->mongo = new \MongoDB\Client($_ENV['ACD_MONGODB_SERVER']);
       $this->db = $this->mongo->selectDatabase($_ENV['ACD_MONGODB_DB']);
+      $this->cacheConnectionIdentity = hash('sha256', serialize([
+        $_ENV['ACD_MONGODB_SERVER'], $this->db->getDatabaseName()
+      ]));
       return true;
     } catch (MongoConnectionException $e) {
       throw new PersistentStructureManagerMongoDBException("Failed to connect to MongoDB", self::NO_CONNECTION);
@@ -58,7 +64,12 @@ class PersistentStructureManagerMongoDB implements iPersistentStructureManager
     //    $mongoCollection = $this->db->selectCollection('structure');
     //  $documentFound = $mongoCollection->findOne(array("_id" => $id));
     $mongoCollection = $this->db->structure;
-    $documentFound = $mongoCollection->findOne(["_id" => $id]);
+    $documentFound = RequestReadCache::remember(
+      $this->cacheConnectionIdentity, 'structure', $id, [],
+      function () use ($mongoCollection, $id) {
+        return $mongoCollection->findOne(['_id' => $id]);
+      }
+    );
 
     // TODO controlar errores
     $documentFound['id'] = $id;
@@ -68,6 +79,7 @@ class PersistentStructureManagerMongoDB implements iPersistentStructureManager
   }
   public function save($structuresDo)
   {
+    RequestReadCache::disable();
     if (!$this->isInitialized()) {
       $this->initialize();
     }
