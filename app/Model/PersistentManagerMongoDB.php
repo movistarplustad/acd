@@ -5,11 +5,13 @@ namespace Acd\Model;
 use MongoDB\BSON\ObjectID;
 use Acd\Model\Exception\PersistentManagerMongoDBException;
 use Acd\Model\Mongodb\Filter;
+use Acd\Model\Mongodb\RequestReadCache;
 use Acd\Lib\MongoDBRef;
 
 class PersistentManagerMongoDB implements iPersistentManager
 {
 	private $db;
+	private $cacheConnectionIdentity;
 	const STRUCTURE_TYPE_COLLECTION = '_collection';
 	private $structuresCache;
 	public function initialize($structureDo)
@@ -17,6 +19,9 @@ class PersistentManagerMongoDB implements iPersistentManager
 		//TODO: Ver cóm pasarle el servidor, porque si es '' no funciona.
 		$mongo = new \MongoDB\Client($_ENV['ACD_MONGODB_SERVER']);
 		$this->db = $mongo->selectDatabase($_ENV['ACD_MONGODB_DB']);
+		$this->cacheConnectionIdentity = hash('sha256', serialize([
+			$_ENV['ACD_MONGODB_SERVER'], $this->db->getDatabaseName()
+		]));
 	}
 	public function isInitialized($structureDo)
 	{
@@ -90,6 +95,7 @@ class PersistentManagerMongoDB implements iPersistentManager
 	}
 	public function save($structureDo, $contentDo)
 	{
+		RequestReadCache::disable();
 		if (!$this->isInitialized($structureDo)) {
 			$this->initialize($structureDo);
 		}
@@ -107,7 +113,7 @@ class PersistentManagerMongoDB implements iPersistentManager
 			switch ($field->getType()) {
 				case $field::TYPE_CONTENT:
 					// Relation
-					if ($value['ref']) {
+					if (is_array($value) && !empty($value['ref'])) {
 						$mongoId = new ObjectID($value['ref']);
 						//						$insert['data'][$key]['ref'] = \MongoDBRef::create('content', new \MongoId($value['ref']));
 						$insert['data'][$key]['ref'] = MongoDBRef::create('content', $mongoId);
@@ -176,6 +182,7 @@ class PersistentManagerMongoDB implements iPersistentManager
 
 	public function delete($structureDo, $idContent)
 	{
+		RequestReadCache::disable();
 		if (!$this->isInitialized($structureDo)) {
 			$this->initialize($structureDo);
 		}
@@ -210,13 +217,19 @@ class PersistentManagerMongoDB implements iPersistentManager
 			return NULL;
 		}
 		try {
-			$documentFound = $mongoCollection->findOne(["_id" => $oId], [
+			$options = [
 				'typeMap' => [
 					'array' => 'array',
 					'root' => 'array',
 					'document' => 'array'
 				]
-			]);
+			];
+			$loadDocument = function () use ($mongoCollection, $oId, $options) {
+				return $mongoCollection->findOne(['_id' => $oId], $options);
+			};
+			$documentFound = isset($this->cacheConnectionIdentity)
+				? RequestReadCache::remember($this->cacheConnectionIdentity, 'content', $oId, $options, $loadDocument)
+				: $loadDocument();
 			if ($documentFound === null) {
 				return null;
 			}
@@ -406,8 +419,8 @@ class PersistentManagerMongoDB implements iPersistentManager
 			foreach ($fields as $field) {
 				switch ($field->getType()) {
 					case 'content':
-						// Has relation info?
-						if ($field->getValue() && $field->getValue()['id_structure']) {
+						// Has relation info? (with no depth left the reference is discarded without loading its structure)
+						if ($depth > 0 && $field->getValue() && $field->getValue()['id_structure']) {
 							$structureTmp = $this->getStructure($field->getValue()['id_structure']);
 							$contentsTemp = $this->loadIdDepth($structureTmp, $field->getValue()['ref'], $depth, $filters);
 							if ($contentsTemp) {
@@ -424,7 +437,7 @@ class PersistentManagerMongoDB implements iPersistentManager
 					case 'collection':
 						$newVal = new ContentsDo();
 						$items = $field->getValue();
-						if ($items) {
+						if ($depth > 0 && $items) {
 							foreach ($items as $itemCollection) {
 								$structureTmp = $this->getStructure($itemCollection['id_structure']);
 								$contentsTemp = $this->loadIdDepth($structureTmp, $itemCollection['ref'], $depth, $filters);
