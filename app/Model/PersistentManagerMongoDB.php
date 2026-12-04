@@ -113,7 +113,7 @@ class PersistentManagerMongoDB implements iPersistentManager
 			switch ($field->getType()) {
 				case $field::TYPE_CONTENT:
 					// Relation
-					if ($value['ref']) {
+					if (is_array($value) && !empty($value['ref'])) {
 						$mongoId = new ObjectID($value['ref']);
 						//						$insert['data'][$key]['ref'] = \MongoDBRef::create('content', new \MongoId($value['ref']));
 						$insert['data'][$key]['ref'] = MongoDBRef::create('content', $mongoId);

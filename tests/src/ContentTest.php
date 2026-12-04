@@ -78,4 +78,32 @@ class ContentTest extends MongoTestCase
 		$this->assertNull($this->loader()->loadContent('id', $saved->getId()));
 		$this->assertSame(0, $this->db->content->countDocuments());
 	}
+
+	// MTVWEB-1402: el botón "Quitar" de una relación la envía sin referencia
+	public function testSaveContentWithClearedRelation()
+	{
+		$this->db->structure->insertOne([
+			'_id' => 'con_relacion',
+			'name' => 'Con relación',
+			'storage' => 'mongodb',
+			'fields' => [['relacionado' => ['type' => 'content', 'name' => 'Relacionado']]],
+		]);
+		$structure = new StructureDo();
+		$structure->setId('con_relacion');
+		$structure->loadFromFile();
+		$loader = new ContentLoader();
+		$loader->setId('con_relacion');
+
+		foreach ([['ref' => '', 'id_structure' => ''], ''] as $clearedValue) {
+			$content = new ContentDo();
+			$content->buildSkeleton($structure);
+			$content->setTitle('Sin relacionado');
+			$content->setFieldValue('relacionado', $clearedValue);
+
+			$saved = $loader->saveContent($content);
+
+			$this->assertNotEmpty($saved->getId());
+			$this->assertSame('Sin relacionado', $loader->loadContent('id', $saved->getId())->getTitle());
+		}
+	}
 }

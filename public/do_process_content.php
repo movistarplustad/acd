@@ -88,11 +88,12 @@ foreach ($postId as $id) {
 							'id_structure' => $fields[$key]['type'][$keyValue]
 						];
 					}
-				} elseif ($fieldType === 'content' && isset($fields[$key]['value']) && isset($fields[$key]['type'])) {
-					// Field type relation
+				} elseif ($fieldType === 'content') {
+					// Field type relation. The "Clear" button disables its hidden inputs, so a cleared
+					// relation arrives without type: store it as an empty relation, not as a string
 					$normalizedvalue = [
-						'ref' => $fields[$key]['value'],
-						'id_structure' => $fields[$key]['type']
+						'ref' => $fields[$key]['value'] ?? '',
+						'id_structure' => $fields[$key]['type'] ?? ''
 					];
 				} elseif ($fieldType === 'file') {
 					$normalizedvalue = [
