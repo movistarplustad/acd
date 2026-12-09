@@ -309,6 +309,51 @@ class PersistentManagerMongoDB implements iPersistentManager
 		}
 	}
 
+	/**
+	 * Lee en lotes las estructuras de las referencias que aún no están en $structuresCache,
+	 * para que getStructure() las encuentre ahí en vez de pedirlas una a una.
+	 */
+	private function prefetchStructures(array $fields): void
+	{
+		$storage = $_ENV['ACD_DEFAULT_STORAGE'] ?? null;
+		if ($storage === null || $storage !== ($_ENV['ACD_STORAGE_TYPE_MONGODB'] ?? null)) return;
+		$ids = [];
+		foreach ($fields as $field) {
+			$value = $field->getValue();
+			// Las mismas referencias para las que el recorrido llama a getStructure()
+			$references = match ($field->getType()) {
+				'content' => !empty($value['id_structure']) ? [$value] : [],
+				'collection' => is_array($value) ? $value : [],
+				default => [],
+			};
+			foreach ($references as $reference) {
+				$id = $reference['id_structure'] ?? null;
+				if ((is_string($id) || is_int($id)) && !isset($this->structuresCache[$id])) {
+					$ids[$id] = $id;
+				}
+			}
+		}
+
+		foreach (array_chunk($ids, $this->referenceBatchSize) as $batch) {
+			try {
+				$documents = (new PersistentStructureManagerMongoDB())->loadByIds($batch);
+			} catch (\Exception $e) {
+				// Si falla la lectura de un lote, getStructure() lee sus estructuras y las de los siguientes una a una
+				return;
+			}
+			foreach ($documents as $id => $document) {
+				$structure = new StructureDo();
+				$structure->setId($id);
+				try {
+					$structure->load($document);
+					$this->structuresCache[$id] = $structure;
+				} catch (\Exception $e) {
+					// No se guarda: getStructure() la leerá y tratará el error como siempre
+				}
+			}
+		}
+	}
+
 	// Transform a mongodb document to normalized document (aseptic persistent storage)
 	//TODO ver por qué no puede meterse dentro de normalizeDocument
 	function normalizeRef($DBRef)
@@ -524,12 +569,19 @@ class PersistentManagerMongoDB implements iPersistentManager
 		$level = [[$content, $depth - 1]];
 		while ($level) {
 			if ($this->referenceBatchSize > 0) {
+				// Campos de relación con valor: todos para las estructuras, que se piden también sin profundidad
+				// como en loadChild(), y solo los de contenidos con profundidad para los hijos
 				$fields = [];
+				$fieldsToExpand = [];
 				foreach ($level as [$node, $childDepth]) {
-					if ($childDepth <= 0) continue;
-					foreach ($node->getFields() as $field) $fields[] = $field;
+					foreach ($node->getFields() as $field) {
+						if (!in_array($field->getType(), ['content', 'collection'], true) || !$field->getValue()) continue;
+						$fields[] = $field;
+						if ($childDepth > 0) $fieldsToExpand[] = $field;
+					}
 				}
-				$this->prefetchReferences($fields);
+				if ($fields) $this->prefetchStructures($fields);
+				if ($fieldsToExpand) $this->prefetchReferences($fieldsToExpand);
 			}
 			$nextLevel = [];
 			foreach ($level as [$node, $childDepth]) {
