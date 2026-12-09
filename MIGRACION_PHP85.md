@@ -63,6 +63,7 @@ En el conflicto de `composer.json` se mantuvieron las versiones de php85.
 | `13e53c6` | Listado `all`: el rol editor no ve los contenidos con tag `blog` | NEODES-757 |
 | `d61a4db` | Un contenido inexistente devuelve `null` en vez de un contenido vacío; borrarlo da 404 | NEODES-618 (rama sin mergear en neo) |
 | `10a737d` | Al cargar en profundidad, los hijos de cada contenido se leen con una consulta `_id` `$in` por lote de 50 (`ACD_REFERENCE_BATCH_SIZE`, máximo 100; `0` lo desactiva) en vez de un `findOne` por hijo. Se agrupa por contenido (todos sus campos `content` y `collection`), no por campo. Los documentos se guardan solo durante el `load()`, hasta 1.024; si falla un lote o la normalización de un hijo, se vuelve a la lectura individual. Los filtros de vigencia y perfil siguen en PHP | 1bef5c2843, NEODES-927 (PR #1689, sin mergear en neo) |
+| `a1f32f5` | `loadIdDepth` recorre el árbol por niveles en vez de recursivamente: antes de cargar un nivel, una sola precarga lee los hijos de todos los contenidos vigentes del nivel anterior, en vez de una por contenido. Sin variables nuevas; con `ACD_REFERENCE_BATCH_SIZE=0` se recorre igual leyendo de uno en uno. Mismo árbol, mismos avisos y, con lote 0, las mismas consultas (en otro orden) que el recorrido recursivo | 8359922080, NEODES-928 (PR #1690, sin mergear en neo) |
 
 ### Compatibilidad con PHP 8.x
 
