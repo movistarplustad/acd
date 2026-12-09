@@ -10,6 +10,10 @@ use Acd\Lib\MongoDBRef;
 class PersistentManagerMongoDB implements iPersistentManager
 {
 	private $db;
+	// Hijos leídos por lotes durante el load() en curso; se vacía al terminar, así que nunca pasa de una carga a otra
+	private array $referenceDocuments = [];
+	private int $referenceBatchSize = 0;
+	private const MAX_REFERENCE_DOCUMENTS = 1024;
 	const STRUCTURE_TYPE_COLLECTION = '_collection';
 	private $structuresCache;
 	public function initialize($structureDo)
@@ -34,6 +38,18 @@ class PersistentManagerMongoDB implements iPersistentManager
 		return $filters;
 	}
 	public function load($structureDo, $query)
+	{
+		// Sin definir o no numérico: 50. Con 0 se leen los hijos de uno en uno
+		$size = $_ENV['ACD_REFERENCE_BATCH_SIZE'] ?? null;
+		$this->referenceBatchSize = ctype_digit((string) $size) ? min(100, (int) $size) : 50;
+		try {
+			return $this->loadQuery($structureDo, $query);
+		} finally {
+			// Los guardados del editor y los scripts que duran mucho deben volver a leer de Mongo
+			$this->referenceDocuments = [];
+		}
+	}
+	private function loadQuery($structureDo, $query)
 	{
 		$filters = $this->getFilters($query);
 		//if ($this->isInitialized($structureDo)) {
@@ -213,15 +229,25 @@ class PersistentManagerMongoDB implements iPersistentManager
 			return NULL;
 		}
 		try {
-			$documentFound = $mongoCollection->findOne(["_id" => $oId], [
-				'typeMap' => [
-					'array' => 'array',
-					'root' => 'array',
-					'document' => 'array'
-				]
-			]);
+			$key = (string) $oId;
+			if (array_key_exists($key, $this->referenceDocuments)) {
+				// Ya leído y normalizado por prefetchReferences(); null si no existe
+				$documentFound = $this->referenceDocuments[$key];
+			} else {
+				$documentFound = $mongoCollection->findOne(["_id" => $oId], [
+					'typeMap' => [
+						'array' => 'array',
+						'root' => 'array',
+						'document' => 'array'
+					]
+				]);
+				if ($documentFound) {
+					$documentFound = $this->normalizeDocument($documentFound);
+				}
+			}
 			if ($documentFound) {
-				$documentFound = $this->normalizeDocument($documentFound);
+				// Aunque el documento se reutilice, los arrays de PHP se copian al modificarse
+				// y cada aparición crea sus propios objetos
 				$contentFound = new ContentDo();
 				$contentFound->load($documentFound, $structureDo);
 			} else {
@@ -232,6 +258,55 @@ class PersistentManagerMongoDB implements iPersistentManager
 		}
 
 		return $contentFound;
+	}
+
+	/**
+	 * Lee en lotes los hijos de los campos content y collection de un contenido,
+	 * para que loadById() los encuentre en $referenceDocuments en vez de pedirlos uno a uno.
+	 */
+	private function prefetchReferences($fields): void
+	{
+		$ids = [];
+		foreach ($fields as $field) {
+			$value = $field->getValue();
+			$references = match ($field->getType()) {
+				'content' => [$value],
+				'collection' => is_array($value) ? $value : [],
+				default => [],
+			};
+			foreach ($references as $reference) {
+				if (!is_array($reference) || empty($reference['id_structure']) || !is_string($reference['ref'] ?? null)) continue;
+				$id = strtolower($reference['ref']);
+				if (strlen($id) === 24 && ctype_xdigit($id) && !array_key_exists($id, $this->referenceDocuments)) {
+					$ids[$id] = new ObjectID($id);
+				}
+			}
+		}
+		// Memoria acotada: por encima del límite, el resto de hijos se leen uno a uno
+		$ids = array_slice($ids, 0, max(0, self::MAX_REFERENCE_DOCUMENTS - count($this->referenceDocuments)), true);
+
+		foreach (array_chunk($ids, $this->referenceBatchSize, true) as $batch) {
+			try {
+				// Los ids que Mongo no devuelve no existen
+				$documents = array_fill_keys(array_keys($batch), null);
+				$cursor = $this->db->content->find(['_id' => ['$in' => array_values($batch)]], [
+					'typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array']
+				]);
+				foreach ($cursor as $document) {
+					$documents[(string) $document['_id']] = $document;
+				}
+			} catch (\Exception $e) {
+				// Si falla la lectura de un lote, sus hijos y los de los lotes siguientes se leen uno a uno
+				return;
+			}
+			foreach ($documents as $id => $document) {
+				try {
+					$this->referenceDocuments[$id] = $document === null ? null : $this->normalizeDocument($document);
+				} catch (\Exception $e) {
+					// No se guarda: loadById() lo leerá y tratará el error como siempre
+				}
+			}
+		}
 	}
 
 	// Transform a mongodb document to normalized document (aseptic persistent storage)
@@ -438,61 +513,65 @@ class PersistentManagerMongoDB implements iPersistentManager
 	}
 	private function loadIdDepth($structureDo, $idContent, $depth, $filters = [])
 	{
-		if ($depth > 0) {
-			$depth--;
-			$content = $this->loadById($structureDo, $idContent);
-			if (!$content) {
-				return null;
+		if (!($depth > 0)) return null;
+		$validityDate = $filters['validity-date'] ?? null;
+		$profile = $filters['profile'] ?? '';
+		$content = $this->loadById($structureDo, $idContent);
+		if (!$content || !$content->checkValidityDate($validityDate) || !$content->checkProfile($profile)) return null;
+
+		// Se recorre el árbol por niveles para leer de una vez los hijos de todos los contenidos de un nivel.
+		// Cada elemento es un contenido ya cargado y la profundidad que queda para sus hijos.
+		$level = [[$content, $depth - 1]];
+		while ($level) {
+			if ($this->referenceBatchSize > 0) {
+				$fields = [];
+				foreach ($level as [$node, $childDepth]) {
+					if ($childDepth <= 0) continue;
+					foreach ($node->getFields() as $field) $fields[] = $field;
+				}
+				$this->prefetchReferences($fields);
 			}
-
-			$validityDate = $filters['validity-date'] ?? null;
-			$profile = $filters['profile'] ?? '';
-			$isValid = $content && $content->checkValidityDate($validityDate) && $content->checkProfile($profile);
-			// TODO Organize code
-			if (!$isValid) return null;
-			// else
-
-			$fields = $content->getFields();
-			// Walk fields and fill their values
-			foreach ($fields as $field) {
-				switch ($field->getType()) {
-					case 'content':
-						// Has relation info?
-						if ($field->getValue() && $field->getValue()['id_structure']) {
-							$structureTmp = $this->getStructure($field->getValue()['id_structure']);
-							$contentsTemp = $this->loadIdDepth($structureTmp, $field->getValue()['ref'], $depth, $filters);
-							if ($contentsTemp) {
-								$field->setValue($contentsTemp->one());
+			$nextLevel = [];
+			foreach ($level as [$node, $childDepth]) {
+				foreach ($node->getFields() as $field) {
+					switch ($field->getType()) {
+						case 'content':
+							$value = $field->getValue();
+							$child = $value && $value['id_structure'] ? $this->loadChild($value, $childDepth, $filters, $nextLevel) : null;
+							// Sin vigencia, sin perfil o sin profundidad el campo queda vacío
+							$field->setValue($child);
+							break;
+						case 'collection':
+							$children = new ContentsDo();
+							foreach ($field->getValue() ?: [] as $item) {
+								$child = $this->loadChild($item, $childDepth, $filters, $nextLevel);
+								if ($child) $children->add($child);
 							}
-							else {
-								// Without validity we delete the value, as if not setted
-								$field->setValue(null);
-							}
-						} else {
-							$field->setValue(null);
-						}
-						break;
-					case 'collection':
-						$newVal = new ContentsDo();
-						$items = $field->getValue();
-						if ($items) {
-							foreach ($items as $itemCollection) {
-								$structureTmp = $this->getStructure($itemCollection['id_structure']);
-								$contentsTemp = $this->loadIdDepth($structureTmp, $itemCollection['ref'], $depth, $filters);
-								if ($contentsTemp) {
-									$newVal->add($contentsTemp->one());
-								}
-							}
-						}
-
-						$field->setValue($newVal);
-						break;
+							$field->setValue($children);
+							break;
+					}
 				}
 			}
-			$result = new ContentsDo();
-			$result->add($content, $idContent);
-			return $result;
+			$level = $nextLevel;
 		}
+		$result = new ContentsDo();
+		$result->add($content, $idContent);
+		return $result;
+	}
+
+	/**
+	 * Carga el contenido de una referencia y, si es válido y quedan niveles, lo añade a $nextLevel para cargar sus hijos.
+	 * Devuelve null si no hay profundidad, si no existe o si no cumple la vigencia o el perfil.
+	 */
+	private function loadChild($reference, $depth, $filters, array &$nextLevel)
+	{
+		// La estructura se pide también sin profundidad, como hacía el recorrido recursivo
+		$structureDo = $this->getStructure($reference['id_structure']);
+		if (!($depth > 0)) return null;
+		$child = $this->loadById($structureDo, $reference['ref']);
+		if (!$child || !$child->checkValidityDate($filters['validity-date'] ?? null) || !$child->checkProfile($filters['profile'] ?? '')) return null;
+		$nextLevel[] = [$child, $depth - 1];
+		return $child;
 	}
 
 	private function loadAll($structureDo, $query)
