@@ -513,65 +513,65 @@ class PersistentManagerMongoDB implements iPersistentManager
 	}
 	private function loadIdDepth($structureDo, $idContent, $depth, $filters = [])
 	{
-		if ($depth > 0) {
-			$depth--;
-			$content = $this->loadById($structureDo, $idContent);
-			if (!$content) {
-				return null;
-			}
+		if (!($depth > 0)) return null;
+		$validityDate = $filters['validity-date'] ?? null;
+		$profile = $filters['profile'] ?? '';
+		$content = $this->loadById($structureDo, $idContent);
+		if (!$content || !$content->checkValidityDate($validityDate) || !$content->checkProfile($profile)) return null;
 
-			$validityDate = $filters['validity-date'] ?? null;
-			$profile = $filters['profile'] ?? '';
-			$isValid = $content && $content->checkValidityDate($validityDate) && $content->checkProfile($profile);
-			// TODO Organize code
-			if (!$isValid) return null;
-			// else
-
-			$fields = $content->getFields();
-			// Si se van a cargar sus hijos, leerlos por lotes antes de recorrer los campos
-			if ($depth > 0 && $this->referenceBatchSize > 0) {
+		// Se recorre el árbol por niveles para leer de una vez los hijos de todos los contenidos de un nivel.
+		// Cada elemento es un contenido ya cargado y la profundidad que queda para sus hijos.
+		$level = [[$content, $depth - 1]];
+		while ($level) {
+			if ($this->referenceBatchSize > 0) {
+				$fields = [];
+				foreach ($level as [$node, $childDepth]) {
+					if ($childDepth <= 0) continue;
+					foreach ($node->getFields() as $field) $fields[] = $field;
+				}
 				$this->prefetchReferences($fields);
 			}
-			// Walk fields and fill their values
-			foreach ($fields as $field) {
-				switch ($field->getType()) {
-					case 'content':
-						// Has relation info?
-						if ($field->getValue() && $field->getValue()['id_structure']) {
-							$structureTmp = $this->getStructure($field->getValue()['id_structure']);
-							$contentsTemp = $this->loadIdDepth($structureTmp, $field->getValue()['ref'], $depth, $filters);
-							if ($contentsTemp) {
-								$field->setValue($contentsTemp->one());
+			$nextLevel = [];
+			foreach ($level as [$node, $childDepth]) {
+				foreach ($node->getFields() as $field) {
+					switch ($field->getType()) {
+						case 'content':
+							$value = $field->getValue();
+							$child = $value && $value['id_structure'] ? $this->loadChild($value, $childDepth, $filters, $nextLevel) : null;
+							// Sin vigencia, sin perfil o sin profundidad el campo queda vacío
+							$field->setValue($child);
+							break;
+						case 'collection':
+							$children = new ContentsDo();
+							foreach ($field->getValue() ?: [] as $item) {
+								$child = $this->loadChild($item, $childDepth, $filters, $nextLevel);
+								if ($child) $children->add($child);
 							}
-							else {
-								// Without validity we delete the value, as if not setted
-								$field->setValue(null);
-							}
-						} else {
-							$field->setValue(null);
-						}
-						break;
-					case 'collection':
-						$newVal = new ContentsDo();
-						$items = $field->getValue();
-						if ($items) {
-							foreach ($items as $itemCollection) {
-								$structureTmp = $this->getStructure($itemCollection['id_structure']);
-								$contentsTemp = $this->loadIdDepth($structureTmp, $itemCollection['ref'], $depth, $filters);
-								if ($contentsTemp) {
-									$newVal->add($contentsTemp->one());
-								}
-							}
-						}
-
-						$field->setValue($newVal);
-						break;
+							$field->setValue($children);
+							break;
+					}
 				}
 			}
-			$result = new ContentsDo();
-			$result->add($content, $idContent);
-			return $result;
+			$level = $nextLevel;
 		}
+		$result = new ContentsDo();
+		$result->add($content, $idContent);
+		return $result;
+	}
+
+	/**
+	 * Carga el contenido de una referencia y, si es válido y quedan niveles, lo añade a $nextLevel para cargar sus hijos.
+	 * Devuelve null si no hay profundidad, si no existe o si no cumple la vigencia o el perfil.
+	 */
+	private function loadChild($reference, $depth, $filters, array &$nextLevel)
+	{
+		// La estructura se pide también sin profundidad, como hacía el recorrido recursivo
+		$structureDo = $this->getStructure($reference['id_structure']);
+		if (!($depth > 0)) return null;
+		$child = $this->loadById($structureDo, $reference['ref']);
+		if (!$child || !$child->checkValidityDate($filters['validity-date'] ?? null) || !$child->checkProfile($filters['profile'] ?? '')) return null;
+		$nextLevel[] = [$child, $depth - 1];
+		return $child;
 	}
 
 	private function loadAll($structureDo, $query)
