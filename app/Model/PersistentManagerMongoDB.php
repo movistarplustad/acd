@@ -10,6 +10,10 @@ use Acd\Lib\MongoDBRef;
 class PersistentManagerMongoDB implements iPersistentManager
 {
 	private $db;
+	// Hijos leídos por lotes durante el load() en curso; se vacía al terminar, así que nunca pasa de una carga a otra
+	private array $referenceDocuments = [];
+	private int $referenceBatchSize = 0;
+	private const MAX_REFERENCE_DOCUMENTS = 1024;
 	const STRUCTURE_TYPE_COLLECTION = '_collection';
 	private $structuresCache;
 	public function initialize($structureDo)
@@ -34,6 +38,18 @@ class PersistentManagerMongoDB implements iPersistentManager
 		return $filters;
 	}
 	public function load($structureDo, $query)
+	{
+		// Sin definir o no numérico: 50. Con 0 se leen los hijos de uno en uno
+		$size = $_ENV['ACD_REFERENCE_BATCH_SIZE'] ?? null;
+		$this->referenceBatchSize = ctype_digit((string) $size) ? min(100, (int) $size) : 50;
+		try {
+			return $this->loadQuery($structureDo, $query);
+		} finally {
+			// Los guardados del editor y los scripts que duran mucho deben volver a leer de Mongo
+			$this->referenceDocuments = [];
+		}
+	}
+	private function loadQuery($structureDo, $query)
 	{
 		$filters = $this->getFilters($query);
 		//if ($this->isInitialized($structureDo)) {
@@ -213,15 +229,25 @@ class PersistentManagerMongoDB implements iPersistentManager
 			return NULL;
 		}
 		try {
-			$documentFound = $mongoCollection->findOne(["_id" => $oId], [
-				'typeMap' => [
-					'array' => 'array',
-					'root' => 'array',
-					'document' => 'array'
-				]
-			]);
+			$key = (string) $oId;
+			if (array_key_exists($key, $this->referenceDocuments)) {
+				// Ya leído y normalizado por prefetchReferences(); null si no existe
+				$documentFound = $this->referenceDocuments[$key];
+			} else {
+				$documentFound = $mongoCollection->findOne(["_id" => $oId], [
+					'typeMap' => [
+						'array' => 'array',
+						'root' => 'array',
+						'document' => 'array'
+					]
+				]);
+				if ($documentFound) {
+					$documentFound = $this->normalizeDocument($documentFound);
+				}
+			}
 			if ($documentFound) {
-				$documentFound = $this->normalizeDocument($documentFound);
+				// Aunque el documento se reutilice, los arrays de PHP se copian al modificarse
+				// y cada aparición crea sus propios objetos
 				$contentFound = new ContentDo();
 				$contentFound->load($documentFound, $structureDo);
 			} else {
@@ -232,6 +258,55 @@ class PersistentManagerMongoDB implements iPersistentManager
 		}
 
 		return $contentFound;
+	}
+
+	/**
+	 * Lee en lotes los hijos de los campos content y collection de un contenido,
+	 * para que loadById() los encuentre en $referenceDocuments en vez de pedirlos uno a uno.
+	 */
+	private function prefetchReferences($fields): void
+	{
+		$ids = [];
+		foreach ($fields as $field) {
+			$value = $field->getValue();
+			$references = match ($field->getType()) {
+				'content' => [$value],
+				'collection' => is_array($value) ? $value : [],
+				default => [],
+			};
+			foreach ($references as $reference) {
+				if (!is_array($reference) || empty($reference['id_structure']) || !is_string($reference['ref'] ?? null)) continue;
+				$id = strtolower($reference['ref']);
+				if (strlen($id) === 24 && ctype_xdigit($id) && !array_key_exists($id, $this->referenceDocuments)) {
+					$ids[$id] = new ObjectID($id);
+				}
+			}
+		}
+		// Memoria acotada: por encima del límite, el resto de hijos se leen uno a uno
+		$ids = array_slice($ids, 0, max(0, self::MAX_REFERENCE_DOCUMENTS - count($this->referenceDocuments)), true);
+
+		foreach (array_chunk($ids, $this->referenceBatchSize, true) as $batch) {
+			try {
+				// Los ids que Mongo no devuelve no existen
+				$documents = array_fill_keys(array_keys($batch), null);
+				$cursor = $this->db->content->find(['_id' => ['$in' => array_values($batch)]], [
+					'typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array']
+				]);
+				foreach ($cursor as $document) {
+					$documents[(string) $document['_id']] = $document;
+				}
+			} catch (\Exception $e) {
+				// Si falla la lectura de un lote, sus hijos y los de los lotes siguientes se leen uno a uno
+				return;
+			}
+			foreach ($documents as $id => $document) {
+				try {
+					$this->referenceDocuments[$id] = $document === null ? null : $this->normalizeDocument($document);
+				} catch (\Exception $e) {
+					// No se guarda: loadById() lo leerá y tratará el error como siempre
+				}
+			}
+		}
 	}
 
 	// Transform a mongodb document to normalized document (aseptic persistent storage)
@@ -453,6 +528,10 @@ class PersistentManagerMongoDB implements iPersistentManager
 			// else
 
 			$fields = $content->getFields();
+			// Si se van a cargar sus hijos, leerlos por lotes antes de recorrer los campos
+			if ($depth > 0 && $this->referenceBatchSize > 0) {
+				$this->prefetchReferences($fields);
+			}
 			// Walk fields and fill their values
 			foreach ($fields as $field) {
 				switch ($field->getType()) {

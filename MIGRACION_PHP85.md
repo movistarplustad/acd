@@ -62,6 +62,7 @@ En el conflicto de `composer.json` se mantuvieron las versiones de php85.
 | `a0fcf94` | Condición `order` (asc/desc por `save_ts`) en tag-deep | NEODES-702 |
 | `13e53c6` | Listado `all`: el rol editor no ve los contenidos con tag `blog` | NEODES-757 |
 | `d61a4db` | Un contenido inexistente devuelve `null` en vez de un contenido vacío; borrarlo da 404 | NEODES-618 (rama sin mergear en neo) |
+| `10a737d` | Al cargar en profundidad, los hijos de cada contenido se leen con una consulta `_id` `$in` por lote de 50 (`ACD_REFERENCE_BATCH_SIZE`, máximo 100; `0` lo desactiva) en vez de un `findOne` por hijo. Se agrupa por contenido (todos sus campos `content` y `collection`), no por campo. Los documentos se guardan solo durante el `load()`, hasta 1.024; si falla un lote o la normalización de un hijo, se vuelve a la lectura individual. Los filtros de vigencia y perfil siguen en PHP | 1bef5c2843, NEODES-927 (PR #1689, sin mergear en neo) |
 
 ### Compatibilidad con PHP 8.x
 
@@ -143,7 +144,6 @@ No se hacen en esta migración, que busca comportarse igual que el ACD de neo. H
 |---|---|
 | **Filtro de vigencia con vacíos.** Que `Filter::periodOfValidity` y `Filter::periodOfValidityRange` traten como sin límite el campo ausente, `null` y `[]`, igual que `ContentDo::checkValidityDate` | El riesgo 3: tag-deep y `alias-id-deep` darían el mismo resultado que PHP. Es requisito para llevar a MongoDB el filtro de los relacionados, porque si no desaparecerían los 440 módulos del blog con `[]` |
 | **`profile` en MongoDB.** Añadir `Filter::profile` a la consulta de tag-deep | Hoy el perfil se comprueba en PHP después de paginar: con `profile`, las páginas salen incompletas y el total cuenta contenidos de otros perfiles |
-| **Agrupar las consultas de los relacionados.** Una consulta `_id` `$in` por campo `collection` (con vigencia y perfil en el filtro), reordenando en PHP según el orden de la colección | Ahora `loadIdDepth` hace un `findOne` por cada relacionado y nivel. Se pasaría de N consultas a una por campo |
 | **Desempate por `_id` en tag-deep.** Añadirlo al orden (`data.titulo` o `save_ts`) | Con títulos o fechas repetidos, o en estructuras sin `data.titulo`, el orden lo decide el motor y la paginación no es estable (riesgo 2) |
 
 ## Plan de pruebas
