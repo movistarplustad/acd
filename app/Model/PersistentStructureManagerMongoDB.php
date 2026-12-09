@@ -64,6 +64,25 @@ class PersistentStructureManagerMongoDB implements iPersistentStructureManager
 
     return $documentFound;
   }
+  /**
+   * Como loadById(), pero con una sola consulta para varios ids. Devuelve los documentos encontrados indexados por id.
+   */
+  public function loadByIds(array $ids): array
+  {
+    if (!$ids) return [];
+    if (!$this->isInitialized()) {
+      $this->initialize();
+    }
+    $documents = [];
+    foreach ($this->db->structure->find(['_id' => ['$in' => array_values($ids)]]) as $documentFound) {
+      $id = $documentFound['_id'];
+      $documentFound['id'] = $id;
+      unset($documentFound['_id']);
+      $documents[$id] = $documentFound;
+    }
+
+    return $documents;
+  }
   public function save($structuresDo)
   {
     if (!$this->isInitialized()) {
